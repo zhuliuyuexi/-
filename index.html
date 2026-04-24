@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover">
+    <title>俊哲好运连连 - 消消乐游戏</title>
+    <style>
+        * {
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+        body {
+            background: linear-gradient(145deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            margin: 0;
+            padding: 12px;
+            font-family: 'Microsoft YaHei', 'SimHei', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            /* 允许滚动 */
+            overflow-y: auto;
+        }
+        .game-container {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+            border-radius: 40px;
+            background: rgba(0, 0, 0, 0.3);
+            width: 100%;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 24px;
+            cursor: pointer;
+            /* 关键：画布固定尺寸 950x1000，但通过 CSS 缩放适应屏幕宽度 */
+            width: 100%;
+            height: auto;
+            max-width: 950px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.3);
+        }
+        /* 固定角落提示 */
+        .info {
+            position: fixed;
+            bottom: 12px;
+            left: 12px;
+            background: rgba(0,0,0,0.65);
+            backdrop-filter: blur(4px);
+            color: #ccc;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 11px;
+            pointer-events: none;
+            z-index: 100;
+            font-family: monospace;
+        }
+        .debug {
+            position: fixed;
+            bottom: 12px;
+            right: 12px;
+            background: rgba(0,0,0,0.65);
+            backdrop-filter: blur(4px);
+            color: #0f0;
+            padding: 5px 10px;
+            border-radius: 20px;
+            font-size: 10px;
+            font-family: monospace;
+            pointer-events: none;
+            z-index: 100;
+        }
+        /* 音乐按钮 */
+        .music-control {
+            position: fixed;
+            top: 15px;
+            right: 15px;
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 215, 150, 0.8);
+            cursor: pointer;
+            z-index: 300;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 26px;
+            color: #FFE6B3;
+            transition: all 0.2s;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+        }
+        /* 下一关按钮容器 */
+        .next-btn-container {
+            position: fixed;
+            bottom: 20px;
+            left: 0;
+            right: 0;
+            display: flex;
+            justify-content: center;
+            z-index: 200;
+            pointer-events: none;
+        }
+        .next-btn {
+            background: linear-gradient(135deg, #ff8800, #ff5500);
+            color: white;
+            border: none;
+            border-radius: 60px;
+            padding: 12px 32px;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            pointer-events: auto;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+            transition: all 0.3s ease;
+            font-family: 'Microsoft YaHei', 'SimHei', sans-serif;
+            letter-spacing: 2px;
+            white-space: nowrap;
+        }
+        .next-btn:hover {
+            transform: scale(1.03);
+            background: linear-gradient(135deg, #ffaa33, #ff7700);
+        }
+        @keyframes bounce {
+            0% { transform: scale(0.8); opacity: 0; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .hidden-btn {
+            display: none;
+        }
+        /* 手机小屏微调 */
+        @media (max-width: 700px) {
+            .music-control { width: 42px; height: 42px; font-size: 22px; top: 12px; right: 12px; }
+            .next-btn { padding: 10px 24px; font-size: 18px; }
+            .info, .debug { font-size: 9px; padding: 4px 8px; }
+            body { padding: 8px; }
+        }
+        /* 确保画布容器可滚动 */
+        body {
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+<div class="game-container">
+    <canvas id="gameCanvas" width="950" height="1000"></canvas>
+</div>
+<div class="info">🎮 R:重开 | S:洗牌 | F1-F4:切关</div>
+<div class="debug" id="debugInfo">状态: 加载中...</div>
+<div class="next-btn-container">
+    <button class="next-btn hidden-btn" id="nextLevelBtn">✨ 通往下一关 ✨</button>
+</div>
+<div id="musicToggleBtn" class="music-control" title="背景音乐 (心若向阳)">🔇</div>
+
+<script>
+    (function(){
+        // ========== 屏幕参数 ==========
+        const SCREEN_WIDTH = 950;
+        const SCREEN_HEIGHT = 1000;
+        const GRID_SIZE = 70;
+        const GRID_COLS = 8;
+        const GRID_ROWS = 10;
+        const GRID_WIDTH = GRID_COLS * GRID_SIZE;
+        const GRID_HEIGHT = GRID_ROWS * GRID_SIZE;
+        const GRID_OFFSET_X = (SCREEN_WIDTH - GRID_WIDTH) / 2;
+        const GRID_OFFSET_Y = 220;  // 垂直起始位置（不滚动时需要）
+
+        const COLORS = [
+            [255, 50, 50], [50, 255, 50], [50, 100, 255],
+            [255, 255, 50], [255, 50, 255], [50, 255, 255]
+        ];
+
+        const LEVELS = [
+            { name: "第一关", win_score: 511, color: [255,255,255], passImage: "第一关.jpg" },
+            { name: "第二关", win_score: 1129, color: [173,216,230], passImage: "第二关.jpg" },
+            { name: "第三关", win_score: 1640, color: [255,182,193], passImage: "第三关.jpg" },
+            { name: "第四关", win_score: 2146, color: [255,255,224], passImage: "第四关.jpg" }
+        ];
+
+        const BLOCK_IMAGES = { 0:"可乐.png",1:"苹果.png",2:"鲨鱼.png",3:"表情.png",4:"无尽夏.png",5:"猫.png" };
+        const BLOCK_SELECTED_IMAGES = { 0:"可乐被选中.png",1:"苹果被选中.png",2:"鲨鱼被选中.png",3:"表情被选中.png",4:"无尽夏被选中.png",5:"猫被选中.png" };
+        const BLOCK_ELIMINATING_IMAGES = { 0:"可乐被消除.png",1:"苹果被消除.png",2:"鲨鱼被消除.png",3:"表情被消除.png",4:"无尽夏被消除.png",5:"猫被消除.png" };
+
+        let blockImages = {}, selectedImages = {}, eliminatingImages = {}, passImages = {};
+        const debugEl = document.getElementById('debugInfo');
+        const nextBtn = document.getElementById('nextLevelBtn');
+        function setDebug(msg) { if(debugEl) debugEl.textContent = msg; }
+        function showNextButton(show) { show ? nextBtn.classList.remove('hidden-btn') : nextBtn.classList.add('hidden-btn'); }
+
+        // ========== 背景音乐 ==========
+        const BGM_URL = "zh - 心若向阳 [mqms2].mp3";
+        let bgmAudio = null;
+        let isMusicPlaying = false;
+        let autoPlayAttempted = false;
+        const musicBtn = document.getElementById('musicToggleBtn');
+
+        function initBackgroundMusic() {
+            if(bgmAudio) return;
+            try {
+                bgmAudio = new Audio();
+                bgmAudio.src = BGM_URL;
+                bgmAudio.loop = true;
+                bgmAudio.volume = 0.5;
+                bgmAudio.preload = "auto";
+                bgmAudio.addEventListener('error', (e) => {
+                    console.warn("音乐加载失败:", BGM_URL);
+                    setDebug("音乐文件缺失");
+                    if(musicBtn) musicBtn.style.opacity = "0.5";
+                });
+                updateMusicIcon();
+            } catch(e) { console.warn(e); }
+        }
+
+        function updateMusicIcon() {
+            if(!musicBtn) return;
+            if(isMusicPlaying) {
+                musicBtn.innerHTML = "🎵";
+                musicBtn.title = "点击关闭音乐";
+            } else {
+                musicBtn.innerHTML = "🔇";
+                musicBtn.title = "点击播放音乐 (心若向阳)";
+            }
+        }
+
+        function playBGM() {
+            if(!bgmAudio) initBackgroundMusic();
+            if(!bgmAudio) return;
+            bgmAudio.play().then(() => {
+                isMusicPlaying = true;
+                updateMusicIcon();
+            }).catch(err => { console.warn("播放失败", err); isMusicPlaying = false; updateMusicIcon(); });
+        }
+
+        function pauseBGM() {
+            if(bgmAudio) { bgmAudio.pause(); isMusicPlaying = false; updateMusicIcon(); }
+            else { isMusicPlaying = false; updateMusicIcon(); }
+        }
+
+        function toggleMusic() {
+            if(!bgmAudio) initBackgroundMusic();
+            if(!bgmAudio) { alert("请将音乐文件“zh - 心若向阳 [mqms2].mp3”放在同目录"); return; }
+            isMusicPlaying ? pauseBGM() : playBGM();
+        }
+        if(musicBtn) musicBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMusic(); });
+
+        // 自动播放：首次点击画布开启（默认打开）
+        function setupAutoPlay() {
+            const canvasElem = document.getElementById('gameCanvas');
+            const autoPlayHandler = () => {
+                if (!autoPlayAttempted) {
+                    autoPlayAttempted = true;
+                    if (!isMusicPlaying) playBGM();
+                    canvasElem.removeEventListener('click', autoPlayHandler);
+                    document.removeEventListener('touchstart', autoPlayHandler);
+                }
+            };
+            canvasElem.addEventListener('click', autoPlayHandler);
+            document.addEventListener('touchstart', autoPlayHandler, { once: true });
+        }
+
+        // 加载图片
+        function loadImage(src, cb) {
+            const img = new Image();
+            img.onload = () => cb(img);
+            img.onerror = () => { console.warn("图片缺失:", src); cb(null); };
+            img.src = src;
+        }
+
+        function loadAllImages(callback) {
+            let total = Object.keys(BLOCK_IMAGES).length + Object.keys(BLOCK_SELECTED_IMAGES).length +
+                       Object.keys(BLOCK_ELIMINATING_IMAGES).length + LEVELS.length;
+            let loaded = 0;
+            const check = () => { loaded++; setDebug(`加载: ${loaded}/${total}`); if(loaded === total) callback(); };
+            for(let idx in BLOCK_IMAGES) loadImage(BLOCK_IMAGES[idx], (img)=>{ if(img) blockImages[parseInt(idx)]=img; check(); });
+            for(let idx in BLOCK_SELECTED_IMAGES) loadImage(BLOCK_SELECTED_IMAGES[idx], (img)=>{ if(img) selectedImages[parseInt(idx)]=img; check(); });
+            for(let idx in BLOCK_ELIMINATING_IMAGES) loadImage(BLOCK_ELIMINATING_IMAGES[idx], (img)=>{ if(img) eliminatingImages[parseInt(idx)]=img; check(); });
+            for(let i=0; i<LEVELS.length; i++) loadImage(LEVELS[i].passImage, (img)=>{ if(img) passImages[i]=img; check(); });
+        }
+
+        // ========== 游戏状态 ==========
+        const GameState = {
+            PLAYING: "playing", ELIMINATING: "eliminating", GRAVITY: "gravity",
+            SPAWNING: "spawning", CHECKING_MATCHES: "checking_matches",
+            NO_MOVES: "no_moves", SWAPPING: "swapping", SWAP_BACK: "swap_back",
+            LEVEL_TRANSITION: "level_transition", FINAL_ENDING: "final_ending"
+        };
+
+        class Block {
+            constructor(row, col, colorIdx) {
+                this.row = row; this.col = col; this.colorIdx = colorIdx;
+                this.x = GRID_OFFSET_X + col * GRID_SIZE;
+                this.y = GRID_OFFSET_Y + row * GRID_SIZE;
+                this.targetX = this.x; this.targetY = this.y;
+                this.alpha = 255; this.eliminating = false; this.eliminateStartFrame = 0;
+                this.scale = 1.0; this.isFalling = false; this.selected = false;
+                this.swapping = false; this.swapProgress = 0; this.swapBack = false;
+                this.normalImg = blockImages[colorIdx] || null;
+                this.selectedImg = selectedImages[colorIdx] || null;
+                this.eliminatingImg = eliminatingImages[colorIdx] || null;
+            }
+            getCurrentImage() {
+                if(this.eliminating && this.eliminatingImg) return this.eliminatingImg;
+                if(this.selected && this.selectedImg) return this.selectedImg;
+                return this.normalImg;
+            }
+            updatePosition() {
+                if(this.swapping) {
+                    this.swapProgress += 0.1;
+                    if(this.swapProgress >= 1.0) {
+                        this.swapProgress = 1.0; this.swapping = false;
+                        this.x = this.targetX; this.y = this.targetY;
+                        if(this.swapBack) this.swapBack = false;
+                    } else {
+                        let t = this.swapProgress;
+                        let ease = t*t*(3-2*t);
+                        if(this.swapBack) ease = 1-ease;
+                        const startX = GRID_OFFSET_X + this.col * GRID_SIZE;
+                        const startY = GRID_OFFSET_Y + this.row * GRID_SIZE;
+                        this.x = this.targetX * ease + startX * (1-ease);
+                        this.y = this.targetY * ease + startY * (1-ease);
+                    }
+                } else {
+                    let dx = this.targetX - this.x, dy = this.targetY - this.y;
+                    let speed = this.isFalling ? 0.6 : 0.3;
+                    this.x += dx * speed; this.y += dy * speed;
+                    if(Math.abs(dx) < 0.5) this.x = this.targetX;
+                    if(Math.abs(dy) < 0.5) { this.y = this.targetY; this.isFalling = false; }
+                }
+            }
+            updateElimination(currentFrame) {
+                if(!this.eliminating) return;
+                let elapsed = currentFrame - this.eliminateStartFrame;
+                if(elapsed < 15) { this.alpha = 255; this.scale = 1.0; }
+                else if(elapsed < 30) {
+                    let progress = (elapsed-15)/15;
+                    this.alpha = Math.floor(255 * (1-progress));
+                    this.scale = 1.0 - progress*0.7;
+                } else { this.alpha = 0; this.scale = 0.3; }
+            }
+            startEliminate(frame) { this.eliminating = true; this.eliminateStartFrame = frame; }
+            isEliminated() { return this.alpha <= 0; }
+            isAtTarget() { return Math.abs(this.x-this.targetX)<1 && Math.abs(this.y-this.targetY)<1 && !this.eliminating && !this.swapping; }
+            startSwapAnimation(back=false) { this.swapping = true; this.swapBack = back; this.swapProgress = 0; }
+            setSelected(s) { this.selected = s; }
+            draw(ctx) {
+                if(this.alpha <= 0) return;
+                const img = this.getCurrentImage();
+                const drawX = Math.floor(this.x), drawY = Math.floor(this.y);
+                const scaledSize = Math.floor(GRID_SIZE * this.scale);
+                const offset = (GRID_SIZE - scaledSize)>>1;
+                if(this.selected && !this.eliminating) {
+                    ctx.strokeStyle = "#FFFFAA"; ctx.lineWidth = 4;
+                    ctx.strokeRect(drawX-2, drawY-2, GRID_SIZE+4, GRID_SIZE+4);
+                }
+                if(img && img.complete && img.naturalWidth>0) {
+                    if(this.alpha<255) ctx.globalAlpha = this.alpha/255;
+                    if(this.scale!==1.0) ctx.drawImage(img, drawX+offset, drawY+offset, scaledSize, scaledSize);
+                    else ctx.drawImage(img, drawX, drawY, GRID_SIZE, GRID_SIZE);
+                    if(this.alpha<255) ctx.globalAlpha = 1;
+                } else {
+                    ctx.fillStyle = `rgb(${COLORS[this.colorIdx][0]},${COLORS[this.colorIdx][1]},${COLORS[this.colorIdx][2]})`;
+                    ctx.fillRect(drawX+offset, drawY+offset, scaledSize, scaledSize);
+                    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+                    ctx.strokeRect(drawX+offset, drawY+offset, scaledSize, scaledSize);
+                }
+            }
+        }
+
+        class Game {
+            constructor() {
+                this.currentLevel = 0;
+                this.maxUnlockedLevel = 0;
+                this.grid = Array(GRID_ROWS).fill().map(()=>Array(GRID_COLS).fill(null));
+                this.selectedBlock = null;
+                this.score = 0;
+                this.gameState = GameState.PLAYING;
+                this.showNoMatchesMsg = false;
+                this.eliminateTimer = 0;
+                this.frameCounter = 0;
+                this.gravityCompleteTimer = 0;
+                this.swapCompleteTimer = 0;
+                this.swapBackTimer = 0;
+                this.loadMaxLevel();
+                this.initializeGridWithoutMatches();
+                showNextButton(false);
+            }
+            loadMaxLevel() {
+                try { let saved = localStorage.getItem("jz_match_max_level"); if(saved!==null) this.maxUnlockedLevel = Math.min(parseInt(saved), LEVELS.length-1); } catch(e){}
+            }
+            saveMaxLevel() { try { localStorage.setItem("jz_match_max_level", this.maxUnlockedLevel); } catch(e){} }
+            getWinScore() { return LEVELS[this.currentLevel].win_score; }
+            getLevelName() { return LEVELS[this.currentLevel].name; }
+            getLevelFunnyText() {
+                const texts = ["全家福大头贴 OK！", "嘿！看招！", "招惹我？有你好受的！", "这不能播……"];
+                return texts[this.currentLevel] || "";
+            }
+            initializeGridWithoutMatches() {
+                for(let r=0; r<GRID_ROWS; r++) {
+                    for(let c=0; c<GRID_COLS; c++) {
+                        let available = [...Array(COLORS.length).keys()];
+                        if(c>=2 && this.grid[r][c-1] && this.grid[r][c-2] && this.grid[r][c-1].colorIdx===this.grid[r][c-2].colorIdx)
+                            available = available.filter(v=>v!==this.grid[r][c-1].colorIdx);
+                        if(r>=2 && this.grid[r-1][c] && this.grid[r-2][c] && this.grid[r-1][c].colorIdx===this.grid[r-2][c].colorIdx)
+                            available = available.filter(v=>v!==this.grid[r-1][c].colorIdx);
+                        if(available.length===0) available = [...Array(COLORS.length).keys()];
+                        let colorIdx = available[Math.floor(Math.random()*available.length)];
+                        this.grid[r][c] = new Block(r,c,colorIdx);
+                    }
+                }
+                this.removeInitialMatches();
+            }
+            removeInitialMatches() {
+                let matches = this.findMatches();
+                for(let attempt=0; attempt<3 && matches.length>0; attempt++) {
+                    for(let matchSet of matches) {
+                        for(let [r,c] of matchSet) {
+                            let cur = this.grid[r][c].colorIdx;
+                            let newC = (cur+1+Math.floor(Math.random()*(COLORS.length-1)))%COLORS.length;
+                            this.grid[r][c].colorIdx = newC;
+                            this.grid[r][c].normalImg = blockImages[newC] || null;
+                            this.grid[r][c].selectedImg = selectedImages[newC] || null;
+                            this.grid[r][c].eliminatingImg = eliminatingImages[newC] || null;
+                        }
+                    }
+                    matches = this.findMatches();
+                }
+            }
+            findMatches() {
+                let matches = [];
+                for(let r=0; r<GRID_ROWS; r++) {
+                    for(let c=0; c<GRID_COLS-2; c++) {
+                        let b1=this.grid[r][c], b2=this.grid[r][c+1], b3=this.grid[r][c+2];
+                        if(b1&&b2&&b3&&!b1.eliminating&&!b2.eliminating&&!b3.eliminating&&b1.colorIdx===b2.colorIdx&&b2.colorIdx===b3.colorIdx){
+                            let len=3;
+                            while(c+len<GRID_COLS && this.grid[r][c+len] && !this.grid[r][c+len].eliminating && this.grid[r][c+len].colorIdx===b1.colorIdx) len++;
+                            let set=new Set();
+                            for(let i=0;i<len;i++) set.add(`${r},${c+i}`);
+                            matches.push(set);
+                            c+=len-1;
+                        }
+                    }
+                }
+                for(let c=0; c<GRID_COLS; c++) {
+                    for(let r=0; r<GRID_ROWS-2; r++) {
+                        let b1=this.grid[r][c], b2=this.grid[r+1][c], b3=this.grid[r+2][c];
+                        if(b1&&b2&&b3&&!b1.eliminating&&!b2.eliminating&&!b3.eliminating&&b1.colorIdx===b2.colorIdx&&b2.colorIdx===b3.colorIdx){
+                            let len=3;
+                            while(r+len<GRID_ROWS && this.grid[r+len][c] && !this.grid[r+len][c].eliminating && this.grid[r+len][c].colorIdx===b1.colorIdx) len++;
+                            let set=new Set();
+                            for(let i=0;i<len;i++) set.add(`${r+i},${c}`);
+                            matches.push(set);
+                            r+=len-1;
+                        }
+                    }
+                }
+                return matches;
+            }
+            startEliminationAnimation(matches) {
+                this.gameState = GameState.ELIMINATING;
+                this.eliminateTimer = 45;
+                let allPos = new Set();
+                for(let set of matches) for(let pos of set) allPos.add(pos);
+                for(let pos of allPos){
+                    let [r,c]=pos.split(',').map(Number);
+                    if(this.grid[r][c]) this.grid[r][c].startEliminate(this.frameCounter);
+                }
+            }
+            processEliminations() {
+                let eliminated = [];
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++) if(this.grid[r][c] && this.grid[r][c].isEliminated()) eliminated.push([r,c]);
+                if(eliminated.length===0){ this.gameState=GameState.PLAYING; return; }
+                this.score += eliminated.length*10;
+                let winScore = this.getWinScore();
+                if(this.score >= winScore){
+                    if(this.currentLevel === LEVELS.length-1){
+                        this.gameState = GameState.FINAL_ENDING;
+                        showNextButton(false);
+                    } else {
+                        this.gameState = GameState.LEVEL_TRANSITION;
+                        showNextButton(true);
+                    }
+                    if(this.currentLevel > this.maxUnlockedLevel){
+                        this.maxUnlockedLevel = this.currentLevel;
+                        this.saveMaxLevel();
+                    }
+                    return;
+                }
+                for(let [r,c] of eliminated) this.grid[r][c]=null;
+                this.gameState = GameState.GRAVITY;
+            }
+            applyGravityStep() {
+                if(this.gameState!==GameState.GRAVITY) return true;
+                let moving=false;
+                for(let r=0;r<GRID_ROWS&&!moving;r++) for(let c=0;c<GRID_COLS;c++) if(this.grid[r][c] && (!this.grid[r][c].isAtTarget() || this.grid[r][c].swapping)) moving=true;
+                if(moving) return true;
+                let moved=false;
+                for(let c=0;c<GRID_COLS;c++){
+                    let emptyRows=[];
+                    for(let r=GRID_ROWS-1;r>=0;r--){
+                        if(this.grid[r][c]===null) emptyRows.push(r);
+                        else if(emptyRows.length>0){
+                            let targetRow = emptyRows.shift();
+                            let blk = this.grid[r][c];
+                            this.grid[targetRow][c]=blk;
+                            this.grid[r][c]=null;
+                            blk.row=targetRow;
+                            blk.targetY=GRID_OFFSET_Y+targetRow*GRID_SIZE;
+                            blk.isFalling=true;
+                            moved=true;
+                            emptyRows.push(r);
+                            emptyRows.sort((a,b)=>b-a);
+                        }
+                    }
+                }
+                let allAtTarget=true;
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++) if(this.grid[r][c] && !this.grid[r][c].isAtTarget()) allAtTarget=false;
+                if(!moved && allAtTarget){
+                    let hasEmpty=false;
+                    for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++) if(!this.grid[r][c]) hasEmpty=true;
+                    if(hasEmpty) this.gameState=GameState.SPAWNING;
+                    else { this.gameState=GameState.CHECKING_MATCHES; this.gravityCompleteTimer=10; }
+                }
+                return true;
+            }
+            spawnNewBlocksStep() {
+                if(this.gameState!==GameState.SPAWNING) return false;
+                let spawned=0;
+                for(let c=0;c<GRID_COLS;c++){
+                    let emptyRows=[];
+                    for(let r=0;r<GRID_ROWS;r++) if(!this.grid[r][c]) emptyRows.push(r);
+                    for(let i=0;i<emptyRows.length;i++){
+                        let row=emptyRows[i];
+                        let colorIdx=Math.floor(Math.random()*COLORS.length);
+                        let newBlock=new Block(row,c,colorIdx);
+                        this.grid[row][c]=newBlock;
+                        newBlock.y=GRID_OFFSET_Y-GRID_SIZE*(i+1);
+                        newBlock.targetY=GRID_OFFSET_Y+row*GRID_SIZE;
+                        newBlock.isFalling=true;
+                        spawned++;
+                    }
+                }
+                if(spawned>0) this.gameState=GameState.GRAVITY;
+                else { this.gameState=GameState.CHECKING_MATCHES; this.gravityCompleteTimer=10; }
+                return true;
+            }
+            checkForNewMatches() {
+                if(this.gameState!==GameState.CHECKING_MATCHES) return;
+                if(this.gravityCompleteTimer>0){ this.gravityCompleteTimer--; return; }
+                let matches=this.findMatches();
+                if(matches.length>0) this.startEliminationAnimation(matches);
+                else {
+                    if(!this.checkAllPossibleSwaps()){ this.gameState=GameState.NO_MOVES; this.showNoMatchesMsg=true; }
+                    else this.gameState=GameState.PLAYING;
+                }
+            }
+            checkAllPossibleSwaps(){
+                const dirs=[[0,1],[1,0]];
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++){
+                    let b1=this.grid[r][c]; if(!b1) continue;
+                    for(let [dr,dc] of dirs){
+                        let nr=r+dr, nc=c+dc;
+                        if(nr>=0 && nr<GRID_ROWS && nc>=0 && nc<GRID_COLS && this.grid[nr][nc]){
+                            let b2=this.grid[nr][nc];
+                            this.grid[r][c]=b2; this.grid[nr][nc]=b1;
+                            let has=this.findMatches().length>0;
+                            this.grid[r][c]=b1; this.grid[nr][nc]=b2;
+                            if(has) return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            attemptSwap(b1,b2){
+                let r1=b1.row,c1=b1.col,r2=b2.row,c2=b2.col;
+                if(Math.abs(r1-r2)+Math.abs(c1-c2)!==1 || this.gameState!==GameState.PLAYING) return false;
+                this.grid[r1][c1]=b2; this.grid[r2][c2]=b1;
+                b1.row=r2; b1.col=c2; b2.row=r1; b2.col=c1;
+                let hasMatch=this.findMatches().length>0;
+                if(hasMatch){
+                    b1.targetX=GRID_OFFSET_X+c2*GRID_SIZE; b1.targetY=GRID_OFFSET_Y+r2*GRID_SIZE;
+                    b2.targetX=GRID_OFFSET_X+c1*GRID_SIZE; b2.targetY=GRID_OFFSET_Y+r1*GRID_SIZE;
+                    b1.startSwapAnimation(false); b2.startSwapAnimation(false);
+                    this.gameState=GameState.SWAPPING; this.swapCompleteTimer=20;
+                    return true;
+                } else {
+                    this.grid[r1][c1]=b1; this.grid[r2][c2]=b2;
+                    b1.row=r1; b1.col=c1; b2.row=r2; b2.col=c2;
+                    b1.startSwapAnimation(true); b2.startSwapAnimation(true);
+                    this.gameState=GameState.SWAP_BACK; this.swapBackTimer=20;
+                    return false;
+                }
+            }
+            shuffleGrid(){
+                let blocks=[];
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++) if(this.grid[r][c]) blocks.push(this.grid[r][c]);
+                for(let i=blocks.length-1;i>0;i--){ let j=Math.floor(Math.random()*(i+1)); [blocks[i],blocks[j]]=[blocks[j],blocks[i]]; }
+                let idx=0;
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++){
+                    let blk=blocks[idx++];
+                    blk.row=r; blk.col=c;
+                    blk.targetX=GRID_OFFSET_X+c*GRID_SIZE; blk.targetY=GRID_OFFSET_Y+r*GRID_SIZE;
+                    blk.isFalling=false; blk.selected=false;
+                    this.grid[r][c]=blk;
+                }
+                if(this.selectedBlock) this.selectedBlock.setSelected(false);
+                this.selectedBlock=null;
+                this.showNoMatchesMsg=false;
+                this.gameState=GameState.PLAYING;
+                this.removeInitialMatches();
+            }
+            loadLevel(levelIdx){
+                if(levelIdx>this.maxUnlockedLevel) return false;
+                this.currentLevel=levelIdx;
+                this.score=0;
+                this.grid=Array(GRID_ROWS).fill().map(()=>Array(GRID_COLS).fill(null));
+                this.selectedBlock=null;
+                this.gameState=GameState.PLAYING;
+                this.showNoMatchesMsg=false;
+                this.eliminateTimer=0;
+                this.frameCounter=0;
+                this.gravityCompleteTimer=0;
+                this.swapCompleteTimer=0;
+                this.swapBackTimer=0;
+                showNextButton(false);
+                this.initializeGridWithoutMatches();
+                return true;
+            }
+            goToNextLevel(){
+                showNextButton(false);
+                if(this.currentLevel+1 < LEVELS.length){
+                    this.currentLevel++;
+                    this.score=0;
+                    this.grid=Array(GRID_ROWS).fill().map(()=>Array(GRID_COLS).fill(null));
+                    this.selectedBlock=null;
+                    this.gameState=GameState.PLAYING;
+                    this.showNoMatchesMsg=false;
+                    this.initializeGridWithoutMatches();
+                }
+            }
+            update(){
+                this.frameCounter++;
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++) if(this.grid[r][c]){
+                    this.grid[r][c].updatePosition();
+                    if(this.grid[r][c].eliminating) this.grid[r][c].updateElimination(this.frameCounter);
+                }
+                switch(this.gameState){
+                    case GameState.ELIMINATING: if(this.eliminateTimer>0) this.eliminateTimer--; else this.processEliminations(); break;
+                    case GameState.GRAVITY: this.applyGravityStep(); break;
+                    case GameState.SPAWNING: this.spawnNewBlocksStep(); break;
+                    case GameState.CHECKING_MATCHES: this.checkForNewMatches(); break;
+                    case GameState.SWAPPING: if(this.swapCompleteTimer>0) this.swapCompleteTimer--; else{ let m=this.findMatches(); if(m.length) this.startEliminationAnimation(m); else this.gameState=GameState.PLAYING; } break;
+                    case GameState.SWAP_BACK: if(this.swapBackTimer>0) this.swapBackTimer--; else this.gameState=GameState.PLAYING; break;
+                }
+            }
+            handleClick(mx,my){
+                if(this.gameState===GameState.FINAL_ENDING || this.gameState===GameState.LEVEL_TRANSITION) return true;
+                if(this.gameState===GameState.PLAYING && this.showNoMatchesMsg){ this.shuffleGrid(); return true; }
+                if(this.gameState!==GameState.PLAYING) return false;
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++){
+                    let blk=this.grid[r][c];
+                    if(blk && !blk.eliminating){
+                        if(mx>=blk.x && mx<=blk.x+GRID_SIZE && my>=blk.y && my<=blk.y+GRID_SIZE){
+                            if(!this.selectedBlock){ blk.setSelected(true); this.selectedBlock=blk; }
+                            else if(this.selectedBlock===blk){ blk.setSelected(false); this.selectedBlock=null; }
+                            else{ let b1=this.selectedBlock; b1.setSelected(false); this.attemptSwap(b1,blk); this.selectedBlock=null; }
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            draw(ctx){
+                ctx.fillStyle="#19192D"; ctx.fillRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT);
+                ctx.font="bold 36px 'SimHei','Microsoft YaHei'"; ctx.fillStyle="#FFFFDD";
+                ctx.fillText(`俊哲好运连连 - ${this.getLevelName()}`, SCREEN_WIDTH/2-180, 70);
+                ctx.font="24px 'SimHei'"; ctx.fillStyle="#F0F0F0";
+                ctx.fillText(`分数: ${this.score} / ${this.getWinScore()}`, 50, 140);
+                ctx.fillText(`关卡: ${this.currentLevel+1}/${LEVELS.length}`, SCREEN_WIDTH-150, 140);
+                let prog=Math.min(1, this.score/this.getWinScore());
+                ctx.fillStyle="#3c8c40"; ctx.fillRect(SCREEN_WIDTH/2-200,155,400*prog,20);
+                ctx.strokeStyle="#aaa"; ctx.strokeRect(SCREEN_WIDTH/2-200,155,400,20);
+                setDebug(`状态: ${this.gameState} | ${this.score}/${this.getWinScore()}`);
+                ctx.fillStyle="#252542"; ctx.fillRect(GRID_OFFSET_X-10, GRID_OFFSET_Y-10, GRID_WIDTH+20, GRID_HEIGHT+20);
+                ctx.strokeStyle="#7a7aaa"; ctx.strokeRect(GRID_OFFSET_X-10, GRID_OFFSET_Y-10, GRID_WIDTH+20, GRID_HEIGHT+20);
+                for(let i=0;i<=GRID_COLS;i++){ ctx.beginPath(); ctx.moveTo(GRID_OFFSET_X+i*GRID_SIZE,GRID_OFFSET_Y); ctx.lineTo(GRID_OFFSET_X+i*GRID_SIZE,GRID_OFFSET_Y+GRID_HEIGHT); ctx.stroke(); }
+                for(let i=0;i<=GRID_ROWS;i++){ ctx.beginPath(); ctx.moveTo(GRID_OFFSET_X,GRID_OFFSET_Y+i*GRID_SIZE); ctx.lineTo(GRID_OFFSET_X+GRID_WIDTH,GRID_OFFSET_Y+i*GRID_SIZE); ctx.stroke(); }
+                for(let r=0;r<GRID_ROWS;r++) for(let c=0;c<GRID_COLS;c++) if(this.grid[r][c]) this.grid[r][c].draw(ctx);
+                if(this.showNoMatchesMsg){
+                    ctx.fillStyle="rgba(0,0,0,0.7)"; ctx.fillRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT);
+                    ctx.font="28px SimHei"; ctx.fillStyle="#ffaaaa"; ctx.fillText("没有可消除的物品", SCREEN_WIDTH/2-140, SCREEN_HEIGHT/2-40);
+                    ctx.font="20px SimHei"; ctx.fillStyle="#ffeeaa"; ctx.fillText("点击屏幕打乱重排", SCREEN_WIDTH/2-110, SCREEN_HEIGHT/2+30);
+                }
+                // 关卡通关过渡
+                if(this.gameState === GameState.LEVEL_TRANSITION){
+                    ctx.fillStyle="rgba(0,0,0,0.85)"; ctx.fillRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT);
+                    const passImg = passImages[this.currentLevel];
+                    if(passImg && passImg.complete && passImg.naturalWidth>0){
+                        let maxW=700, maxH=500;
+                        let imgW=passImg.naturalWidth, imgH=passImg.naturalHeight;
+                        let scale=Math.min(maxW/imgW, maxH/imgH, 1.2);
+                        let drawW=imgW*scale, drawH=imgH*scale;
+                        let drawX=(SCREEN_WIDTH-drawW)/2, drawY=(SCREEN_HEIGHT-drawH)/2-60;
+                        ctx.drawImage(passImg, drawX, drawY, drawW, drawH);
+                        ctx.font="bold 36px 'SimHei','Microsoft YaHei'"; ctx.fillStyle="#FF8800";
+                        let funny = this.getLevelFunnyText();
+                        let funnyWidth = ctx.measureText(funny).width;
+                        ctx.fillText(funny, (SCREEN_WIDTH-funnyWidth)/2, drawY+drawH+70);
+                        ctx.font="26px SimHei"; ctx.fillStyle="#CCCCFF";
+                        ctx.fillText(`本关得分: ${this.score}`, SCREEN_WIDTH/2-100, drawY+drawH+120);
+                    } else {
+                        ctx.font="bold 36px 'SimHei','Microsoft YaHei'"; ctx.fillStyle="#FF8800";
+                        let funny = this.getLevelFunnyText();
+                        let funnyWidth = ctx.measureText(funny).width;
+                        ctx.fillText(funny, (SCREEN_WIDTH-funnyWidth)/2, SCREEN_HEIGHT/2-20);
+                        ctx.font="26px SimHei"; ctx.fillStyle="#CCCCFF";
+                        ctx.fillText(`本关得分: ${this.score}`, SCREEN_WIDTH/2-100, SCREEN_HEIGHT/2+40);
+                    }
+                }
+                // 最终通关
+                if(this.gameState === GameState.FINAL_ENDING){
+                    ctx.fillStyle="rgba(0,0,0,0.85)"; ctx.fillRect(0,0,SCREEN_WIDTH,SCREEN_HEIGHT);
+                    const passImg = passImages[this.currentLevel];
+                    if(passImg && passImg.complete && passImg.naturalWidth>0){
+                        let maxW=700, maxH=500;
+                        let imgW=passImg.naturalWidth, imgH=passImg.naturalHeight;
+                        let scale=Math.min(maxW/imgW, maxH/imgH, 1.2);
+                        let drawW=imgW*scale, drawH=imgH*scale;
+                        let drawX=(SCREEN_WIDTH-drawW)/2, drawY=(SCREEN_HEIGHT-drawH)/2-60;
+                        ctx.drawImage(passImg, drawX, drawY, drawW, drawH);
+                        ctx.font="bold 36px 'SimHei','Microsoft YaHei'"; ctx.fillStyle="#FF8800";
+                        let funny = this.getLevelFunnyText();
+                        let funnyWidth = ctx.measureText(funny).width;
+                        ctx.fillText(funny, (SCREEN_WIDTH-funnyWidth)/2, drawY+drawH+70);
+                        ctx.font="26px SimHei"; ctx.fillStyle="#CCCCFF";
+                        ctx.fillText(`最终得分: ${this.score}`, SCREEN_WIDTH/2-100, drawY+drawH+120);
+                        ctx.font="36px 'KaiTi','SimHei'"; ctx.fillStyle="#FF8800";
+                        ctx.fillText("俊哲好运连连", SCREEN_WIDTH/2-120, drawY+drawH+180);
+                    } else {
+                        ctx.font="bold 36px 'SimHei','Microsoft YaHei'"; ctx.fillStyle="#FF8800";
+                        let funny = this.getLevelFunnyText();
+                        let funnyWidth = ctx.measureText(funny).width;
+                        ctx.fillText(funny, (SCREEN_WIDTH-funnyWidth)/2, SCREEN_HEIGHT/2-20);
+                        ctx.font="26px SimHei"; ctx.fillStyle="#CCCCFF";
+                        ctx.fillText(`最终得分: ${this.score}`, SCREEN_WIDTH/2-100, SCREEN_HEIGHT/2+40);
+                        ctx.font="36px 'KaiTi','SimHei'"; ctx.fillStyle="#FF8800";
+                        ctx.fillText("俊哲好运连连", SCREEN_WIDTH/2-120, SCREEN_HEIGHT/2+100);
+                    }
+                }
+            }
+        }
+
+        // 启动游戏
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let game = null;
+        loadAllImages(() => {
+            game = new Game();
+            initBackgroundMusic();
+            setupAutoPlay();   // 首次点击自动播放音乐
+            function gameLoop(){ if(game){ game.update(); game.draw(ctx); } requestAnimationFrame(gameLoop); }
+            gameLoop();
+            canvas.addEventListener('click', (e) => {
+                if(!game) return;
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = SCREEN_WIDTH / rect.width;   // 因为canvas实际绘制尺寸固定950，CSS缩放比例
+                const scaleY = SCREEN_HEIGHT / rect.height;
+                let mx = (e.clientX - rect.left) * scaleX;
+                let my = (e.clientY - rect.top) * scaleY;
+                game.handleClick(mx, my);
+            });
+            nextBtn.addEventListener('click', () => { if(game && game.gameState === GameState.LEVEL_TRANSITION) game.goToNextLevel(); });
+            window.addEventListener('keydown', (e) => {
+                if(!game) return;
+                if(e.key === 'r' || e.key === 'R') game.loadLevel(game.currentLevel);
+                else if(e.key === 's' || e.key === 'S') { if(game.gameState === GameState.PLAYING) game.shuffleGrid(); }
+                else if(e.key === 'F1') game.loadLevel(0);
+                else if(e.key === 'F2') { if(game.maxUnlockedLevel>=1) game.loadLevel(1); }
+                else if(e.key === 'F3') { if(game.maxUnlockedLevel>=2) game.loadLevel(2); }
+                else if(e.key === 'F4') { if(game.maxUnlockedLevel>=3) game.loadLevel(3); }
+            });
+        });
+    })();
+</script>
+</body>
+</html>
